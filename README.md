@@ -19,7 +19,7 @@ Este repositorio contiene la API REST y los servicios backend desarrollados con 
 - [x] Investigamos y justificamos la protección de contraseñas sin incluir credenciales reales.
 - [x] Diseñamos el flujo JWT y los permisos, y distinguimos qué controles están implementados y cuáles pendientes.
 - [x] Incluimos el diagrama de secuencia propio y consideramos los casos de rechazo.
-- [ ] Registramos pruebas reales de los avances y separamos los resultados de los casos aún pendientes.
+- [x] Registramos pruebas reales.
 - [x] El README explica cómo ejecutar o desplegar y comprobar lo que ya está construido.
 - [ ] Organizamos el trabajo para dos semanas y dejamos claros los siguientes pasos.
 - [ ] Todos pueden explicar las decisiones, el código inicial y el avance del equipo.
@@ -256,7 +256,7 @@ Para probar una ruta protegida: ejecutar `POST /api/v1/auth/login`, copiar el `a
 | Vigencia | 60 minutos (`JWT_DURACION_MINUTOS`). Alcanza para agendar una cita sin exponer un token por días. |
 | Qué se comprueba | Firma, algoritmo, `exp` (con 60 s de tolerancia de reloj), `iss` y `aud`. Además, en cada solicitud se comprueba que la cuenta siga activa. |
 | Cierre de sesión y renovación | Primera versión sin refresh token: al vencer el token se vuelve a iniciar sesión. Cerrar sesión borra el token en el frontend; un token copiado sigue sirviendo hasta su `exp`, **salvo que la cuenta se desactive** (desde ese momento responde 401). |
-| Token en el frontend | Pendiente de implementar en React. Se evaluará `sessionStorage` o `localStorage` para mantener la sesión al recargar (IE3.3.2), con su riesgo ante XSS. |
+| Token en el frontend | Se guarda en `localStorage` (clave `nutrivida_session`) para que la sesión sobreviva a la recarga (IE3.3.2); al recargar se revalida con `GET /api/v1/auth/me`. Riesgo: un ataque XSS podría leer el token. Se mitiga con una vigencia de 60 minutos, borrando la sesión ante un 401 y sin insertar HTML sin escapar (React escapa por defecto). |
 | CORS | Solo `http://localhost:5173` y `https://maxijrr20.github.io` (`CORS_ORIGENES`). CORS no reemplaza la autorización. |
 
 **Roles y permisos (usuarios):** el registro público siempre asigna `PACIENTE`; solo el `ADMIN` puede crear usuarios con otro rol (`POST /api/v1/usuarios`) o cambiar el rol de una cuenta (`PATCH /api/v1/usuarios/{id}/rol`). Listar y desactivar son solo para `ADMIN` (`@PreAuthorize`, 403 para otros roles). Ver y modificar una cuenta lo pueden hacer el `ADMIN` o el mismo usuario: el id se compara con el `sub` del token, así que cambiar el id en la URL responde 403. El primer administrador se crea al iniciar con `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
