@@ -84,6 +84,10 @@ Este repositorio contiene la API REST y los servicios backend desarrollados con 
 | Cambiar estado de una cita (ADMIN) | `PATCH /api/v1/citas/{id}/estado` | **Listo** | ✔ | ✔ | ✔ |
 | Integración con el frontend React (registro e inicio de sesión) | `/api/v1/auth/*` | **Listo** | ✔ | ✔ | ✔ |
 | Integración con el frontend React (catálogo, agendar, mis solicitudes, panel admin) | `/api/v1/servicios`, `/api/v1/categorias`, `/api/v1/nutricionistas`, `/api/v1/citas` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** vincular la cuenta del nutricionista con su profesional (ADMIN) | `PATCH /api/v1/nutricionistas/{id}/cuenta` · migración `V3__agenda_nutricionista.sql` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** agenda propia del nutricionista (solo sus citas, 403 con las de otro profesional) | `GET /api/v1/citas`, `GET /api/v1/citas/{id}` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** el nutricionista confirma o rechaza sus citas y registra la asistencia (`Atendida` / `No asistió`) | `PATCH /api/v1/citas/{id}/estado` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** recordatorio automático 24 h antes de la cita | Tarea programada + `GET /api/v1/citas/recordatorios` · migración `V4__recordatorio_cita.sql` | **Listo** | ✔ | ✔ | ✔ |
 
 > **Listo:** se probó en Swagger o Postman y el resultado quedó guardado en la base de datos. **En avance:** la ruta y su lógica están implementadas y con commits, pero falta registrar sus pruebas.
 
@@ -95,9 +99,10 @@ Este repositorio contiene la API REST y los servicios backend desarrollados con 
 flowchart LR
     R["React (NutriVidaProyecto)"] -- "HTTP + JSON<br/>Authorization: Bearer" --> C
     subgraph API["Spring Boot (EC2)"]
-        F["Filtro JWT<br/>(Spring Security)"] --> C["Controladores<br/>AuthController · UsuarioController"]
-        C --> S["Servicios<br/>AuthService · UsuarioService"]
-        S --> D["Repositorios JPA<br/>UsuarioRepository · RolRepository"]
+        F["Filtro JWT<br/>(Spring Security)"] --> C["Controladores<br/>AuthController · UsuarioController<br/>CatalogoController · CitaController"]
+        C --> S["Servicios<br/>AuthService · UsuarioService · CatalogoService<br/>CitaService · RecordatorioService"]
+        T["Tarea programada<br/>(recordatorios)"] --> S
+        S --> D["Repositorios JPA<br/>Usuario · Rol · Categoria · Servicio<br/>Nutricionista · Cita"]
     end
     D -- "JDBC :5432" --> DB[("PostgreSQL<br/>AWS RDS")]
 ```
@@ -116,12 +121,13 @@ flowchart LR
 
 ## 🗃️ Modelo de datos (PostgreSQL)
 
-Las tablas las crea Flyway con `V1__crear_tablas_rol_y_usuario.sql` y `V2__crear_catalogo_y_citas.sql`. Los servicios y nutricionistas iniciales son los mismos que usaba el frontend.
+Las tablas las crea Flyway con `V1__crear_tablas_rol_y_usuario.sql` y `V2__crear_catalogo_y_citas.sql`. Los servicios y nutricionistas iniciales son los mismos que usaba el frontend. Para el EFT, `V3__agenda_nutricionista.sql` vincula cada profesional con su cuenta de usuario (`nutricionista.usuario_id`, único) y `V4__recordatorio_cita.sql` agrega `cita.recordatorio_en`.
 
 ```mermaid
 erDiagram
     ROL ||--o{ USUARIO : "tiene"
     USUARIO ||--o{ CITA : "solicita"
+    USUARIO |o--o| NUTRICIONISTA : "es la cuenta de"
     CATEGORIA ||--o{ SERVICIO : "agrupa"
     SERVICIO ||--o{ CITA : "se agenda en"
     NUTRICIONISTA ||--o{ CITA : "atiende"
@@ -154,7 +160,8 @@ erDiagram
                     varchar nombre
                     varchar especialidad
                     varchar dias
-                    varchar horario }
+                    varchar horario
+                    int usuario_id FK "UK, opcional" }
     CITA { int id PK
            int paciente_id FK
            int servicio_id FK
@@ -167,10 +174,13 @@ erDiagram
            time hora
            varchar motivo
            varchar estado
-           timestamp creado_en }
+           timestamp creado_en
+           timestamp recordatorio_en }
 ```
 
 **Regla de horario ocupado:** un índice único parcial (`cita_horario_ocupado`) impide dos citas activas del mismo nutricionista en la misma fecha y hora; el servicio lo revisa antes y responde `409`. Una cita `Cancelada` o `Rechazada` libera el horario.
+
+**Estados de una cita:** `Pendiente` → `Confirmada` o `Rechazada` (también `Reprogramada` o `Cancelada` por el paciente). Después de la hora de la cita se registra la asistencia: `Atendida` o `No asistió`. Una cita atendida o con inasistencia ya no se cancela ni se reprograma; estos dos estados sirven para los reportes de atenciones e inasistencia.
 
 ---
 
@@ -198,13 +208,15 @@ Todas las rutas usan el prefijo versionado `/api/v1`. El detalle (cuerpos, ejemp
 | `POST /api/v1/servicios` | ADMIN | `nombre`, `categoria`, `precio`, `tipo`, `duracion`, `modalidad`, `descripcion` | `201` con código `SV0xx` asignado por el servidor | `400` datos inválidos o categoría inexistente · `401` · `403` | `AdminServicios` |
 | `PUT /api/v1/servicios/{id}` | ADMIN | mismos campos | `200` | `400` · `401` · `403` · `404` | `AdminServicios` |
 | `DELETE /api/v1/servicios/{id}` | ADMIN | `id` | `204` (borrado lógico: las citas antiguas lo conservan) | `401` · `403` · `404` | `AdminServicios` |
-| `GET /api/v1/nutricionistas` | Público | — | `200` con días y jornada | — | `ContactoPage`, `ServiciosPage`, `AdminCriticos` |
+| `GET /api/v1/nutricionistas` | Público | — | `200` con días, jornada y `usuarioId` (cuenta vinculada o `null`) | — | `ContactoPage`, `ServiciosPage`, `AdminCriticos` |
+| `PATCH /api/v1/nutricionistas/{id}/cuenta` | ADMIN | `usuarioId` (cuenta activa con rol `NUTRICIONISTA`, o `null` para desvincular) | `200` profesional con la cuenta vinculada | `400` la cuenta no es NUTRICIONISTA o está desactivada · `401` · `403` · `404` · `409` la cuenta ya es de otro profesional | Panel Admin |
 | `POST /api/v1/citas` | Con token (cualquier rol) | `nombre`, `rut`, `email`, `telefono`, `servicioId`, `nutricionistaCodigo`, `fecha` (AAAA-MM-DD), `hora` (HH:MM), `motivo` | `201` en estado `Pendiente` | `400` fecha pasada, hora fuera de la jornada o fuera de bloques de 30 min · `401` · `404` servicio · `409` horario tomado | `ContactoPage` |
-| `GET /api/v1/citas` | Con token | — | `200`: el PACIENTE recibe solo las suyas; ADMIN y NUTRICIONISTA, todas | `401` | `SolicitudEnCursoPage`, `AdminSolicitudes` |
-| `GET /api/v1/citas/{id}` | Dueño, ADMIN o NUTRICIONISTA | `id` | `200` | `401` · `403` cita ajena · `404` | — |
-| `PATCH /api/v1/citas/{id}/cancelar` | Dueño o ADMIN | — | `200` estado `Cancelada` (libera el horario) | `401` · `403` · `404` · `409` ya cancelada o rechazada | `SolicitudEnCursoPage` |
-| `PATCH /api/v1/citas/{id}/reprogramar` | Dueño o ADMIN | `fecha`, `hora` | `200` estado `Reprogramada` | `400` · `401` · `403` · `404` · `409` horario tomado | `SolicitudEnCursoPage` |
-| `PATCH /api/v1/citas/{id}/estado` | ADMIN | `estado`: `Pendiente`, `Confirmada`, `Reprogramada`, `Cancelada` o `Rechazada` | `200` | `400` · `401` · `403` · `404` · `409` al reactivar, el horario ya está tomado | `AdminSolicitudes` |
+| `GET /api/v1/citas` | Con token | — | `200`: el PACIENTE recibe solo las suyas; el NUTRICIONISTA, su agenda (citas del profesional vinculado a su cuenta); el ADMIN, todas | `401` | `SolicitudEnCursoPage`, Agenda, `AdminSolicitudes` |
+| `GET /api/v1/citas/recordatorios` | Con token | — | `200` citas por atender que ya tienen su recordatorio (24 h antes): el paciente, las suyas; el nutricionista, las de su agenda; el ADMIN, todas | `401` | Aviso de próxima cita |
+| `GET /api/v1/citas/{id}` | Dueño, ADMIN o el nutricionista de esa cita | `id` | `200` | `401` · `403` cita ajena o de otra agenda · `404` | — |
+| `PATCH /api/v1/citas/{id}/cancelar` | Dueño o ADMIN | — | `200` estado `Cancelada` (libera el horario) | `401` · `403` · `404` · `409` la cita ya no está vigente | `SolicitudEnCursoPage` |
+| `PATCH /api/v1/citas/{id}/reprogramar` | Dueño o ADMIN | `fecha`, `hora` | `200` estado `Reprogramada` | `400` · `401` · `403` · `404` · `409` horario tomado o cita no vigente | `SolicitudEnCursoPage` |
+| `PATCH /api/v1/citas/{id}/estado` | ADMIN o el nutricionista de esa cita | `estado`: `Pendiente`, `Confirmada`, `Reprogramada`, `Cancelada`, `Rechazada`, `Atendida` o `No asistió` (el nutricionista solo `Confirmada`, `Rechazada`, `Atendida` o `No asistió`) | `200` | `400` estado inválido · `401` · `403` rol, agenda o estado no permitido · `404` · `409` cita no vigente, la asistencia antes de la hora de la cita, o al reactivar el horario ya está tomado | `AdminSolicitudes`, Agenda |
 
 **Ejemplo de login (datos ficticios)**
 
@@ -260,6 +272,10 @@ Para probar una ruta protegida: ejecutar `POST /api/v1/auth/login`, copiar el `a
 | CORS | Solo `http://localhost:5173` y `https://maxijrr20.github.io` (`CORS_ORIGENES`). CORS no reemplaza la autorización. |
 
 **Roles y permisos (usuarios):** el registro público siempre asigna `PACIENTE`; solo el `ADMIN` puede crear usuarios con otro rol (`POST /api/v1/usuarios`) o cambiar el rol de una cuenta (`PATCH /api/v1/usuarios/{id}/rol`). Listar y desactivar son solo para `ADMIN` (`@PreAuthorize`, 403 para otros roles). Ver y modificar una cuenta lo pueden hacer el `ADMIN` o el mismo usuario: el id se compara con el `sub` del token, así que cambiar el id en la URL responde 403. El primer administrador se crea al iniciar con `ADMIN_EMAIL` y `ADMIN_PASSWORD`.
+
+**Roles y permisos (agenda del nutricionista):** el `ADMIN` vincula cada profesional con una cuenta activa de rol `NUTRICIONISTA` (`PATCH /api/v1/nutricionistas/{id}/cuenta`). Con esa cuenta, el nutricionista solo ve las citas de su agenda: si pide una cita de otro profesional responde `403`, y si su cuenta aún no está vinculada su lista sale vacía. En sus citas puede confirmar, rechazar y registrar la asistencia; no puede cancelar ni reprogramar (eso lo hacen el paciente dueño o el `ADMIN`). La regla queda en `CitaService`, así que cambiar el id en la URL no da acceso a citas ajenas. `CitaService.esSuNutricionista(pacienteId, usuario)` permite que otros módulos (por ejemplo, fichas clínicas) den acceso a los datos de un paciente solo a su nutricionista.
+
+**Recordatorio automático:** `RecordatorioService` corre cada 5 minutos (`@Scheduled`) y marca `recordatorio_en` en las citas por atender que empiezan dentro de las próximas 24 horas. El frontend consulta `GET /api/v1/citas/recordatorios` y muestra el aviso al paciente y a su nutricionista. No se envían correos: el aviso aparece en la aplicación.
 
 ### Diagrama de secuencia: login y ruta protegida
 
@@ -346,6 +362,27 @@ Ejecutadas con `pruebas/probar-catalogo-citas.ps1` contra PostgreSQL local: **31
 | A14–A16 | Paciente cancela; cancela otra vez; otro paciente toma el horario liberado | 200, 409, 201 | 200, 409, 201 ✔ |
 | Web | Desde React (`npm run dev`): agendar, horario tomado, reprogramar, cancelar, confirmar en el panel y crear un servicio que aparece en el catálogo público | Mensajes visibles y datos guardados | Solicitud #3 creada, 409 mostrado en pantalla, reprogramada, confirmada y cancelada; servicio `SV020` visible en `/api/v1/servicios/20` ✔ |
 
+### EFT: agenda del nutricionista, asistencia y recordatorios (07/12/2026)
+
+Ejecutadas contra PostgreSQL local con usuarios ficticios (un ADMIN, dos cuentas NUTRICIONISTA y un PACIENTE).
+
+| # | Caso | Resultado esperado | Resultado obtenido |
+| :--- | :--- | :--- | :--- |
+| N1 | ADMIN vincula una cuenta NUTRICIONISTA a `NUT001` | 200 y `usuarioId` en `GET /api/v1/nutricionistas` | 200, `NUT001 → 2` ✔ |
+| N2 | La misma cuenta a otro profesional / una cuenta PACIENTE | 409 / 400 | 409 / 400 ✔ |
+| N3 | Vincular sin token / con token de PACIENTE / profesional inexistente | 401 / 403 / 404 | 401 / 403 / 404 ✔ |
+| N4 | Nutricionista de `NUT001` lista sus citas; nutricionista sin vincular; ADMIN | Solo las de `NUT001` / vacía / todas | Solo la cita de `NUT001` / 0 / todas ✔ |
+| N5 | Nutricionista de `NUT001` abre su cita y una de `NUT002` | 200 / 403 | 200 / 403 "Esa cita no es de tu agenda." ✔ |
+| N6 | Nutricionista confirma su cita / una de otra agenda / pone `Cancelada` | 200 / 403 / 403 | 200 / 403 / 403 ✔ |
+| N7 | Nutricionista marca `Atendida` una cita futura | 409 | 409 "Todavía no llega la hora de la cita" ✔ |
+| N8 | Marca `No asistió` una cita que ya pasó; luego intenta confirmarla | 200 / 409 | 200 / 409 ✔ |
+| N9 | ADMIN corrige a `Atendida`; el paciente intenta cancelarla | 200 / 409 | 200 / 409 ✔ |
+| N10 | ADMIN marca `Atendida` una cita cancelada; estado inexistente | 409 / 400 | 409 / 400 ✔ |
+| N11 | Paciente intenta cambiar el estado de su cita | 403 | 403 ✔ |
+| R1 | Cita para mañana: la tarea programada genera el recordatorio | Aparece en `GET /api/v1/citas/recordatorios` | Log "Recordatorios generados para 1 cita(s)"; lo ven el paciente, su nutricionista y el ADMIN ✔ |
+| R2 | Cita en 3 días, cita cancelada y nutricionista de otra agenda | Sin recordatorio / no la ve | Sin recordatorio / no aparece ✔ |
+| R3 | `GET /api/v1/citas/recordatorios` sin token | 401 | 401 ✔ |
+
 ---
 
 ## ▶️ Cómo ejecutar
@@ -362,6 +399,8 @@ Variables de entorno (no se suben al repositorio):
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@nutrivida.cl` / *(la del equipo)* | Crea el primer ADMIN si no existe |
 | `JWT_DURACION_MINUTOS` | `60` | Vigencia del token (opcional) |
 | `CORS_ORIGENES` | `http://localhost:5173,https://maxijrr20.github.io` | Orígenes permitidos (opcional) |
+| `RECORDATORIO_HORAS_ANTES` | `24` | Con cuántas horas de anticipación se genera el recordatorio (opcional) |
+| `RECORDATORIO_INTERVALO_MS` | `300000` | Cada cuánto revisa la tarea programada, en milisegundos (opcional) |
 
 ```bash
 # Linux / EC2

@@ -9,4 +9,7 @@ import com.nutrivida.nutrivida_backend.model.Nutricionista;
 public interface NutricionistaRepository extends JpaRepository<Nutricionista, Integer> {
 
     Optional<Nutricionista> findByCodigo(String codigo);
+
+    // Profesional vinculado a una cuenta de usuario (rol NUTRICIONISTA)
+    Optional<Nutricionista> findByCuentaId(Integer usuarioId);
 }

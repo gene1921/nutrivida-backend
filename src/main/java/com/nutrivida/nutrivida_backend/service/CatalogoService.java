@@ -13,10 +13,14 @@ import com.nutrivida.nutrivida_backend.dto.ServicioRequest;
 import com.nutrivida.nutrivida_backend.dto.ServicioResponse;
 import com.nutrivida.nutrivida_backend.exception.ApiException;
 import com.nutrivida.nutrivida_backend.model.Categoria;
+import com.nutrivida.nutrivida_backend.model.Nutricionista;
+import com.nutrivida.nutrivida_backend.model.Rol;
 import com.nutrivida.nutrivida_backend.model.Servicio;
+import com.nutrivida.nutrivida_backend.model.Usuario;
 import com.nutrivida.nutrivida_backend.repository.CategoriaRepository;
 import com.nutrivida.nutrivida_backend.repository.NutricionistaRepository;
 import com.nutrivida.nutrivida_backend.repository.ServicioRepository;
+import com.nutrivida.nutrivida_backend.repository.UsuarioRepository;
 
 // Reglas del catálogo: categorías, servicios y nutricionistas.
 // La lectura es pública (la usan las páginas del sitio); crear, modificar y eliminar es solo del ADMIN
@@ -27,12 +31,14 @@ public class CatalogoService {
     private final CategoriaRepository categorias;
     private final ServicioRepository servicios;
     private final NutricionistaRepository nutricionistas;
+    private final UsuarioRepository usuarios;
 
     public CatalogoService(CategoriaRepository categorias, ServicioRepository servicios,
-            NutricionistaRepository nutricionistas) {
+            NutricionistaRepository nutricionistas, UsuarioRepository usuarios) {
         this.categorias = categorias;
         this.servicios = servicios;
         this.nutricionistas = nutricionistas;
+        this.usuarios = usuarios;
     }
 
     // ---------- Categorías ----------
@@ -126,6 +132,30 @@ public class CatalogoService {
                 .sorted((a, b) -> a.getId().compareTo(b.getId()))
                 .map(NutricionistaResponse::de)
                 .toList();
+    }
+
+    // Vincula la cuenta de un usuario NUTRICIONISTA con un profesional (solo ADMIN), o la quita con null.
+    // 400 si la cuenta no es NUTRICIONISTA o está desactivada; 409 si ya está vinculada a otro profesional.
+    @Transactional
+    public NutricionistaResponse vincularCuenta(Integer nutricionistaId, Integer usuarioId) {
+        Nutricionista nutricionista = nutricionistas.findById(nutricionistaId)
+                .orElseThrow(() -> ApiException.noEncontrado("No existe el nutricionista " + nutricionistaId + "."));
+        if (usuarioId == null) {
+            nutricionista.setCuenta(null);
+            return NutricionistaResponse.de(nutricionista);
+        }
+        Usuario cuenta = usuarios.findById(usuarioId)
+                .orElseThrow(() -> ApiException.noEncontrado("No existe el usuario " + usuarioId + "."));
+        if (!Rol.NUTRICIONISTA.equals(cuenta.getRol().getNombre()) || !cuenta.isActivo()) {
+            throw ApiException.solicitudInvalida("La cuenta debe estar activa y tener el rol NUTRICIONISTA.");
+        }
+        nutricionistas.findByCuentaId(usuarioId)
+                .filter(otro -> !otro.getId().equals(nutricionistaId))
+                .ifPresent(otro -> {
+                    throw ApiException.conflicto("Esa cuenta ya está vinculada a otro profesional (" + otro.getNombre() + ").");
+                });
+        nutricionista.setCuenta(cuenta);
+        return NutricionistaResponse.de(nutricionista);
     }
 
     // ---------- Apoyo ----------
