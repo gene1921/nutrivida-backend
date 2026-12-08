@@ -1,9 +1,11 @@
 package com.nutrivida.nutrivida_backend.service;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,14 +28,20 @@ import com.nutrivida.nutrivida_backend.validation.Rut;
 // Reglas de las solicitudes de cita:
 // - Cualquier usuario con sesión puede pedir una hora; queda como dueño de la solicitud.
 // - El PACIENTE ve, cancela y reprograma solo sus solicitudes (403 si intenta con otra).
-// - El NUTRICIONISTA ve solo la agenda del profesional vinculado a su cuenta (403 con citas de otro profesional).
-// - El ADMIN ve todas y cambia el estado.
+// - El NUTRICIONISTA ve solo la agenda del profesional vinculado a su cuenta (403 con citas de otro profesional);
+//   en sus citas puede confirmar, rechazar y registrar la asistencia (Atendida / No asistió).
+// - El ADMIN ve todas y puede poner cualquier estado.
+// - Atendida y No asistió solo se registran cuando ya pasó la hora de la cita (409).
 // - Un nutricionista no puede tener dos citas activas en la misma fecha y hora (409).
 // - La hora debe estar dentro de la jornada del nutricionista, en bloques de 30 minutos (400).
 @Service
 public class CitaService {
 
     private static final Pattern RANGO_HORARIO = Pattern.compile("(\\d{2}:\\d{2}).*?(\\d{2}:\\d{2})");
+
+    // Estados que el nutricionista puede poner en las citas de su agenda
+    private static final Set<String> ESTADOS_NUTRICIONISTA =
+            Set.of(Cita.CONFIRMADA, Cita.RECHAZADA, Cita.ATENDIDA, Cita.NO_ASISTIO);
 
     private final CitaRepository citas;
     private final NutricionistaRepository nutricionistas;
@@ -101,11 +109,30 @@ public class CitaService {
         return esNutricionista(actual) && citas.existsByPacienteIdAndNutricionistaCuentaId(pacienteId, actual.getId());
     }
 
-    // Solo ADMIN (lo exige el controlador). Si una cita cancelada vuelve a quedar activa, se revisa el horario.
+    // ADMIN o NUTRICIONISTA (lo exige el controlador). El nutricionista solo en su agenda y con los estados permitidos.
+    // Si una cita cancelada vuelve a quedar activa, se revisa el horario.
     @Transactional
-    public CitaResponse cambiarEstado(Integer id, CambiarEstadoCitaRequest datos) {
+    public CitaResponse cambiarEstado(Integer id, CambiarEstadoCitaRequest datos, Usuario actual) {
         Cita cita = buscar(id);
         String nuevo = datos.estado();
+        if (esNutricionista(actual)) {
+            exigirSuAgenda(cita, actual);
+            if (!ESTADOS_NUTRICIONISTA.contains(nuevo)) {
+                throw ApiException.prohibido("El nutricionista solo puede confirmar, rechazar o registrar la asistencia.");
+            }
+            if (!cita.estaVigente()) {
+                throw ApiException.conflicto("La solicitud ya no está vigente (estado: " + cita.getEstado() + ").");
+            }
+        }
+        if (esAsistencia(nuevo)) {
+            // Solo en citas por atender (o para corregir entre Atendida y No asistió), y después de su hora
+            if (!cita.estaVigente() && !esAsistencia(cita.getEstado())) {
+                throw ApiException.conflicto("No se registra asistencia en una solicitud " + cita.getEstado().toLowerCase() + ".");
+            }
+            if (cita.inicio().isAfter(LocalDateTime.now())) {
+                throw ApiException.conflicto("Todavía no llega la hora de la cita: la asistencia se registra después de la atención.");
+            }
+        }
         boolean seReactiva = !cita.estaActiva()
                 && !Cita.CANCELADA.equals(nuevo) && !Cita.RECHAZADA.equals(nuevo);
         if (seReactiva && citas.horarioOcupado(cita.getNutricionista().getId(), cita.getFecha(), cita.getHora(), cita.getId())) {
@@ -141,8 +168,8 @@ public class CitaService {
         if (!esAdmin(actual)) {
             exigirDueno(cita, actual, mensajeAjena);
         }
-        if (!cita.estaActiva()) {
-            throw ApiException.conflicto("La solicitud ya está " + cita.getEstado().toLowerCase() + ".");
+        if (!cita.estaVigente()) {
+            throw ApiException.conflicto("La solicitud ya no está vigente (estado: " + cita.getEstado() + ").");
         }
         return cita;
     }
@@ -197,6 +224,10 @@ public class CitaService {
         if (cuenta == null || !cuenta.getId().equals(actual.getId())) {
             throw ApiException.prohibido("Esa cita no es de tu agenda.");
         }
+    }
+
+    private static boolean esAsistencia(String estado) {
+        return Cita.ATENDIDA.equals(estado) || Cita.NO_ASISTIO.equals(estado);
     }
 
     private static boolean esAdmin(Usuario u) {

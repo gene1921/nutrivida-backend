@@ -26,6 +26,9 @@ public class Cita {
     public static final String REPROGRAMADA = "Reprogramada";
     public static final String CANCELADA = "Cancelada";
     public static final String RECHAZADA = "Rechazada";
+    // Asistencia: la registra el nutricionista (o el ADMIN) cuando ya pasó la hora de la cita
+    public static final String ATENDIDA = "Atendida";
+    public static final String NO_ASISTIO = "No asistió";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -80,6 +83,16 @@ public class Cita {
     // Una cita cancelada o rechazada libera el horario
     public boolean estaActiva() {
         return !CANCELADA.equals(estado) && !RECHAZADA.equals(estado);
+    }
+
+    // Todavía por atender: se puede confirmar, cancelar o reprogramar
+    public boolean estaVigente() {
+        return PENDIENTE.equals(estado) || CONFIRMADA.equals(estado) || REPROGRAMADA.equals(estado);
+    }
+
+    // Fecha y hora de la cita en un solo valor
+    public LocalDateTime inicio() {
+        return LocalDateTime.of(fecha, hora);
     }
 
     public Integer getId() { return id; }

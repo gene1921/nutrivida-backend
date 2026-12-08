@@ -35,7 +35,7 @@ import jakarta.validation.Valid;
 @RestController
 @RequestMapping("/api/v1/citas")
 @SecurityRequirement(name = OpenApiConfig.BEARER)
-@Tag(name = "Citas", description = "Solicitudes de hora: crear, listar, cancelar, reprogramar y cambiar estado")
+@Tag(name = "Citas", description = "Solicitudes de hora: crear, listar, cancelar, reprogramar, cambiar estado y registrar asistencia")
 @ApiResponse(responseCode = "401", description = "Token ausente, alterado o vencido")
 public class CitaController {
 
@@ -97,14 +97,17 @@ public class CitaController {
     }
 
     @PatchMapping("/{id}/estado")
-    @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Cambiar estado", description = "Solo ADMIN: Confirmada, Rechazada, Pendiente, Reprogramada o Cancelada.")
+    @PreAuthorize("hasAnyRole('ADMIN', 'NUTRICIONISTA')")
+    @Operation(summary = "Cambiar estado",
+            description = "ADMIN: cualquier estado. NUTRICIONISTA: solo en las citas de su agenda y solo Confirmada, Rechazada, "
+                    + "Atendida o No asistió. Atendida y No asistió se registran después de la hora de la cita.")
     @ApiResponse(responseCode = "200", description = "Estado actualizado")
     @ApiResponse(responseCode = "400", description = "Estado inválido")
-    @ApiResponse(responseCode = "403", description = "El rol no es ADMIN")
+    @ApiResponse(responseCode = "403", description = "El rol no es ADMIN ni NUTRICIONISTA, la cita es de otra agenda o el estado no está permitido")
     @ApiResponse(responseCode = "404", description = "No existe la solicitud")
-    @ApiResponse(responseCode = "409", description = "Al reactivarla, el horario ya está tomado")
-    public CitaResponse cambiarEstado(@PathVariable Integer id, @Valid @RequestBody CambiarEstadoCitaRequest datos) {
-        return citaService.cambiarEstado(id, datos);
+    @ApiResponse(responseCode = "409", description = "La cita ya no está vigente, aún no llega su hora o, al reactivarla, el horario está tomado")
+    public CitaResponse cambiarEstado(@PathVariable Integer id, @Valid @RequestBody CambiarEstadoCitaRequest datos,
+            @AuthenticationPrincipal Jwt jwt) {
+        return citaService.cambiarEstado(id, datos, authService.usuarioActual(jwt));
     }
 }
