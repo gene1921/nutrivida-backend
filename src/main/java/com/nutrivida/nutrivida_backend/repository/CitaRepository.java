@@ -16,6 +16,12 @@ public interface CitaRepository extends JpaRepository<Cita, Integer> {
 
     List<Cita> findByPacienteIdOrderByFechaAscHoraAsc(Integer pacienteId);
 
+    // Agenda de un profesional
+    List<Cita> findByNutricionistaIdOrderByFechaAscHoraAsc(Integer nutricionistaId);
+
+    // ¿El paciente tiene alguna cita con el profesional vinculado a esta cuenta? (sirve para permisos sobre sus datos)
+    boolean existsByPacienteIdAndNutricionistaCuentaId(Integer pacienteId, Integer usuarioId);
+
     // ¿Hay otra cita activa del mismo nutricionista en esa fecha y hora? (excluye la cita "idExcluir")
     @Query("""
             select count(c) > 0 from Cita c

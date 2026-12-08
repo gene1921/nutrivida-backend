@@ -31,6 +31,7 @@ import jakarta.validation.Valid;
 
 // Solicitudes de cita. Todas las rutas exigen JWT (401 sin token).
 // El PACIENTE solo ve y modifica sus propias solicitudes (403 con las ajenas).
+// El NUTRICIONISTA solo ve las citas de su agenda (403 con las de otro profesional).
 @RestController
 @RequestMapping("/api/v1/citas")
 @SecurityRequirement(name = OpenApiConfig.BEARER)
@@ -58,16 +59,17 @@ public class CitaController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar solicitudes", description = "PACIENTE: solo las suyas. ADMIN y NUTRICIONISTA: todas.")
+    @Operation(summary = "Listar solicitudes",
+            description = "PACIENTE: solo las suyas. NUTRICIONISTA: su agenda (las citas del profesional vinculado a su cuenta). ADMIN: todas.")
     @ApiResponse(responseCode = "200", description = "Lista de solicitudes")
     public List<CitaResponse> listar(@AuthenticationPrincipal Jwt jwt) {
         return citaService.listar(authService.usuarioActual(jwt));
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "Ver una solicitud", description = "El dueño, el ADMIN o un NUTRICIONISTA.")
+    @Operation(summary = "Ver una solicitud", description = "El dueño, el ADMIN o el nutricionista de esa cita.")
     @ApiResponse(responseCode = "200", description = "Datos de la solicitud")
-    @ApiResponse(responseCode = "403", description = "Es la solicitud de otra persona")
+    @ApiResponse(responseCode = "403", description = "Es la solicitud de otra persona o de la agenda de otro profesional")
     @ApiResponse(responseCode = "404", description = "No existe la solicitud")
     public CitaResponse ver(@PathVariable Integer id, @AuthenticationPrincipal Jwt jwt) {
         return citaService.ver(id, authService.usuarioActual(jwt));

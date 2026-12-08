@@ -26,7 +26,8 @@ import com.nutrivida.nutrivida_backend.validation.Rut;
 // Reglas de las solicitudes de cita:
 // - Cualquier usuario con sesión puede pedir una hora; queda como dueño de la solicitud.
 // - El PACIENTE ve, cancela y reprograma solo sus solicitudes (403 si intenta con otra).
-// - El ADMIN y el NUTRICIONISTA ven todas; el ADMIN cambia el estado.
+// - El NUTRICIONISTA ve solo la agenda del profesional vinculado a su cuenta (403 con citas de otro profesional).
+// - El ADMIN ve todas y cambia el estado.
 // - Un nutricionista no puede tener dos citas activas en la misma fecha y hora (409).
 // - La hora debe estar dentro de la jornada del nutricionista, en bloques de 30 minutos (400).
 @Service
@@ -66,21 +67,38 @@ public class CitaService {
         return CitaResponse.de(citas.save(cita));
     }
 
+    // ADMIN: todas. NUTRICIONISTA: su agenda (vacía si su cuenta aún no está vinculada). PACIENTE: las suyas.
     @Transactional(readOnly = true)
     public List<CitaResponse> listar(Usuario actual) {
-        List<Cita> lista = veTodas(actual)
-                ? citas.findAllByOrderByFechaAscHoraAsc()
-                : citas.findByPacienteIdOrderByFechaAscHoraAsc(actual.getId());
+        List<Cita> lista;
+        if (esAdmin(actual)) {
+            lista = citas.findAllByOrderByFechaAscHoraAsc();
+        } else if (esNutricionista(actual)) {
+            lista = nutricionistas.findByCuentaId(actual.getId())
+                    .map(n -> citas.findByNutricionistaIdOrderByFechaAscHoraAsc(n.getId()))
+                    .orElse(List.of());
+        } else {
+            lista = citas.findByPacienteIdOrderByFechaAscHoraAsc(actual.getId());
+        }
         return lista.stream().map(CitaResponse::de).toList();
     }
 
     @Transactional(readOnly = true)
     public CitaResponse ver(Integer id, Usuario actual) {
         Cita cita = buscar(id);
-        if (!veTodas(actual)) {
+        if (esNutricionista(actual)) {
+            exigirSuAgenda(cita, actual);
+        } else if (!esAdmin(actual)) {
             exigirDueno(cita, actual, "No puedes ver la solicitud de otra persona.");
         }
         return CitaResponse.de(cita);
+    }
+
+    // true si la cuenta es del nutricionista que atiende (o atendió) alguna cita del paciente.
+    // Sirve para dar acceso a los datos clínicos del paciente solo a su nutricionista.
+    @Transactional(readOnly = true)
+    public boolean esSuNutricionista(Integer pacienteId, Usuario actual) {
+        return esNutricionista(actual) && citas.existsByPacienteIdAndNutricionistaCuentaId(pacienteId, actual.getId());
     }
 
     // Solo ADMIN (lo exige el controlador). Si una cita cancelada vuelve a quedar activa, se revisa el horario.
@@ -173,12 +191,20 @@ public class CitaService {
         }
     }
 
+    // El nutricionista solo puede trabajar con las citas del profesional vinculado a su cuenta
+    private void exigirSuAgenda(Cita cita, Usuario actual) {
+        Usuario cuenta = cita.getNutricionista().getCuenta();
+        if (cuenta == null || !cuenta.getId().equals(actual.getId())) {
+            throw ApiException.prohibido("Esa cita no es de tu agenda.");
+        }
+    }
+
     private static boolean esAdmin(Usuario u) {
         return Rol.ADMIN.equals(u.getRol().getNombre());
     }
 
-    private static boolean veTodas(Usuario u) {
-        return esAdmin(u) || Rol.NUTRICIONISTA.equals(u.getRol().getNombre());
+    private static boolean esNutricionista(Usuario u) {
+        return Rol.NUTRICIONISTA.equals(u.getRol().getNombre());
     }
 
     private Cita buscar(Integer id) {
