@@ -30,4 +30,21 @@ public interface CitaRepository extends JpaRepository<Cita, Integer> {
             """)
     boolean horarioOcupado(@Param("nutricionistaId") Integer nutricionistaId, @Param("fecha") LocalDate fecha,
             @Param("hora") LocalTime hora, @Param("idExcluir") Integer idExcluir);
+
+    // Citas por atender entre dos fechas que aún no tienen recordatorio (la hora exacta se revisa en el servicio)
+    @Query("""
+            select c from Cita c
+            where c.estado in ('Pendiente', 'Confirmada', 'Reprogramada') and c.recordatorioEn is null
+              and c.fecha between :desde and :hasta
+            """)
+    List<Cita> sinRecordatorio(@Param("desde") LocalDate desde, @Param("hasta") LocalDate hasta);
+
+    // Citas por atender desde una fecha que ya tienen su recordatorio generado
+    @Query("""
+            select c from Cita c
+            where c.estado in ('Pendiente', 'Confirmada', 'Reprogramada') and c.recordatorioEn is not null
+              and c.fecha >= :desde
+            order by c.fecha, c.hora
+            """)
+    List<Cita> conRecordatorio(@Param("desde") LocalDate desde);
 }

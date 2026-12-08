@@ -22,6 +22,7 @@ import com.nutrivida.nutrivida_backend.dto.CitaResponse;
 import com.nutrivida.nutrivida_backend.dto.ReprogramarCitaRequest;
 import com.nutrivida.nutrivida_backend.service.AuthService;
 import com.nutrivida.nutrivida_backend.service.CitaService;
+import com.nutrivida.nutrivida_backend.service.RecordatorioService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -40,10 +41,12 @@ import jakarta.validation.Valid;
 public class CitaController {
 
     private final CitaService citaService;
+    private final RecordatorioService recordatorioService;
     private final AuthService authService;
 
-    public CitaController(CitaService citaService, AuthService authService) {
+    public CitaController(CitaService citaService, RecordatorioService recordatorioService, AuthService authService) {
         this.citaService = citaService;
+        this.recordatorioService = recordatorioService;
         this.authService = authService;
     }
 
@@ -64,6 +67,15 @@ public class CitaController {
     @ApiResponse(responseCode = "200", description = "Lista de solicitudes")
     public List<CitaResponse> listar(@AuthenticationPrincipal Jwt jwt) {
         return citaService.listar(authService.usuarioActual(jwt));
+    }
+
+    @GetMapping("/recordatorios")
+    @Operation(summary = "Recordatorios de próximas citas",
+            description = "Citas por atender que ya tienen su recordatorio automático (se genera 24 horas antes). "
+                    + "PACIENTE: las suyas. NUTRICIONISTA: las de su agenda. ADMIN: todas.")
+    @ApiResponse(responseCode = "200", description = "Lista de citas con recordatorio (vacía si no hay)")
+    public List<CitaResponse> recordatorios(@AuthenticationPrincipal Jwt jwt) {
+        return recordatorioService.deUsuario(authService.usuarioActual(jwt));
     }
 
     @GetMapping("/{id}")

@@ -75,6 +75,10 @@ public class Cita {
     @Column(name = "creado_en", nullable = false, updatable = false)
     private LocalDateTime creadoEn;
 
+    // Cuándo se generó el recordatorio previo (null = todavía no)
+    @Column(name = "recordatorio_en")
+    private LocalDateTime recordatorioEn;
+
     @PrePersist
     void alCrear() {
         creadoEn = LocalDateTime.now();
@@ -119,4 +123,6 @@ public class Cita {
     public String getEstado() { return estado; }
     public void setEstado(String estado) { this.estado = estado; }
     public LocalDateTime getCreadoEn() { return creadoEn; }
+    public LocalDateTime getRecordatorioEn() { return recordatorioEn; }
+    public void setRecordatorioEn(LocalDateTime recordatorioEn) { this.recordatorioEn = recordatorioEn; }
 }
