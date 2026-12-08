@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -21,6 +22,7 @@ import com.nutrivida.nutrivida_backend.dto.CategoriaResponse;
 import com.nutrivida.nutrivida_backend.dto.NutricionistaResponse;
 import com.nutrivida.nutrivida_backend.dto.ServicioRequest;
 import com.nutrivida.nutrivida_backend.dto.ServicioResponse;
+import com.nutrivida.nutrivida_backend.dto.VincularCuentaRequest;
 import com.nutrivida.nutrivida_backend.service.CatalogoService;
 
 import io.swagger.v3.oas.annotations.Operation;
@@ -149,5 +151,21 @@ public class CatalogoController {
     @Operation(summary = "Listar nutricionistas", description = "Público. Incluye días y jornada de atención.")
     public List<NutricionistaResponse> listarNutricionistas() {
         return catalogo.listarNutricionistas();
+    }
+
+    @PatchMapping("/nutricionistas/{id}/cuenta")
+    @PreAuthorize("hasRole('ADMIN')")
+    @SecurityRequirement(name = OpenApiConfig.BEARER)
+    @Operation(summary = "Vincular la cuenta de un nutricionista",
+            description = "Solo ADMIN. Asocia un usuario activo con rol NUTRICIONISTA al profesional, para que vea su agenda. "
+                    + "Con usuarioId null se desvincula.")
+    @ApiResponse(responseCode = "200", description = "Profesional con la cuenta vinculada")
+    @ApiResponse(responseCode = "400", description = "La cuenta no tiene rol NUTRICIONISTA o está desactivada")
+    @ApiResponse(responseCode = "401", description = "Token ausente, alterado o vencido")
+    @ApiResponse(responseCode = "403", description = "El rol no es ADMIN")
+    @ApiResponse(responseCode = "404", description = "No existe el nutricionista o el usuario")
+    @ApiResponse(responseCode = "409", description = "La cuenta ya está vinculada a otro profesional")
+    public NutricionistaResponse vincularCuenta(@PathVariable Integer id, @RequestBody VincularCuentaRequest datos) {
+        return catalogo.vincularCuenta(id, datos.usuarioId());
     }
 }
