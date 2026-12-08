@@ -14,15 +14,19 @@ import com.nutrivida.nutrivida_backend.dto.FichaRequest;
 import com.nutrivida.nutrivida_backend.dto.FichaResponse;
 import com.nutrivida.nutrivida_backend.dto.MedicionRequest;
 import com.nutrivida.nutrivida_backend.dto.MedicionResponse;
+import com.nutrivida.nutrivida_backend.dto.PlanRequest;
+import com.nutrivida.nutrivida_backend.dto.PlanResponse;
 import com.nutrivida.nutrivida_backend.exception.ApiException;
 import com.nutrivida.nutrivida_backend.model.FichaClinica;
 import com.nutrivida.nutrivida_backend.model.Medicion;
+import com.nutrivida.nutrivida_backend.model.PlanAlimenticio;
 import com.nutrivida.nutrivida_backend.model.Usuario;
 import com.nutrivida.nutrivida_backend.repository.FichaClinicaRepository;
 import com.nutrivida.nutrivida_backend.repository.MedicionRepository;
+import com.nutrivida.nutrivida_backend.repository.PlanAlimenticioRepository;
 import com.nutrivida.nutrivida_backend.repository.UsuarioRepository;
 
-// Datos clínicos del paciente: ficha y mediciones.
+// Datos clínicos del paciente: ficha, mediciones y plan alimenticio.
 // Reglas de acceso:
 // - Ver: el propio paciente o el nutricionista que lo atiende (tiene o tuvo una cita con él).
 // - Guardar o registrar: solo el nutricionista que lo atiende.
@@ -34,13 +38,15 @@ public class ClinicaService {
 
     private final FichaClinicaRepository fichas;
     private final MedicionRepository mediciones;
+    private final PlanAlimenticioRepository planes;
     private final UsuarioRepository usuarios;
     private final CitaService citaService;
 
     public ClinicaService(FichaClinicaRepository fichas, MedicionRepository mediciones,
-            UsuarioRepository usuarios, CitaService citaService) {
+            PlanAlimenticioRepository planes, UsuarioRepository usuarios, CitaService citaService) {
         this.fichas = fichas;
         this.mediciones = mediciones;
+        this.planes = planes;
         this.usuarios = usuarios;
         this.citaService = citaService;
     }
@@ -110,6 +116,34 @@ public class ClinicaService {
             anterior = otra;
         }
         return MedicionResponse.de(guardada, anterior);
+    }
+
+    // ---------- Plan alimenticio ----------
+
+    // Del más reciente al más antiguo; el primero es el vigente
+    @Transactional(readOnly = true)
+    public List<PlanResponse> listarPlanes(Integer pacienteId, Usuario actual) {
+        exigirLectura(pacienteId, actual);
+        List<PlanAlimenticio> lista = planes.findByPacienteIdOrderByFechaDescIdDesc(pacienteId);
+        List<PlanResponse> respuesta = new ArrayList<>();
+        for (int i = 0; i < lista.size(); i++) {
+            respuesta.add(PlanResponse.de(lista.get(i), i == 0));
+        }
+        return respuesta;
+    }
+
+    @Transactional
+    public PlanResponse registrarPlan(Integer pacienteId, PlanRequest datos, Usuario actual) {
+        Usuario paciente = exigirEscritura(pacienteId, actual);
+        PlanAlimenticio plan = new PlanAlimenticio();
+        plan.setPaciente(paciente);
+        plan.setRegistradoPor(actual);
+        plan.setFecha(leerFechaNoFutura(datos.fecha()));
+        plan.setIndicaciones(datos.indicaciones().trim());
+        PlanAlimenticio guardado = planes.save(plan);
+        List<PlanAlimenticio> lista = planes.findByPacienteIdOrderByFechaDescIdDesc(pacienteId);
+        boolean vigente = !lista.isEmpty() && lista.get(0).getId().equals(guardado.getId());
+        return PlanResponse.de(guardado, vigente);
     }
 
     // IMC = peso (kg) / talla (m)², redondeado a un decimal

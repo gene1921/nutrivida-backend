@@ -20,6 +20,8 @@ import com.nutrivida.nutrivida_backend.dto.FichaRequest;
 import com.nutrivida.nutrivida_backend.dto.FichaResponse;
 import com.nutrivida.nutrivida_backend.dto.MedicionRequest;
 import com.nutrivida.nutrivida_backend.dto.MedicionResponse;
+import com.nutrivida.nutrivida_backend.dto.PlanRequest;
+import com.nutrivida.nutrivida_backend.dto.PlanResponse;
 import com.nutrivida.nutrivida_backend.service.AuthService;
 import com.nutrivida.nutrivida_backend.service.ClinicaService;
 
@@ -85,5 +87,25 @@ public class PacienteController {
     public MedicionResponse registrarMedicion(@PathVariable Integer id, @Valid @RequestBody MedicionRequest datos,
             @AuthenticationPrincipal Jwt jwt) {
         return clinicaService.registrarMedicion(id, datos, authService.usuarioActual(jwt));
+    }
+
+    @GetMapping("/planes")
+    @Operation(summary = "Planes alimenticios",
+            description = "Del más reciente al más antiguo. El primero tiene vigente = true.")
+    @ApiResponse(responseCode = "200", description = "Lista de planes (vacía si no hay)")
+    public List<PlanResponse> listarPlanes(@PathVariable Integer id, @AuthenticationPrincipal Jwt jwt) {
+        return clinicaService.listarPlanes(id, authService.usuarioActual(jwt));
+    }
+
+    @PostMapping("/planes")
+    @PreAuthorize("hasRole('NUTRICIONISTA')")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Registrar un plan alimenticio",
+            description = "Solo el nutricionista que atiende al paciente. El plan de fecha más reciente queda como vigente.")
+    @ApiResponse(responseCode = "201", description = "Plan registrado")
+    @ApiResponse(responseCode = "400", description = "Fecha futura o indicaciones vacías")
+    public PlanResponse registrarPlan(@PathVariable Integer id, @Valid @RequestBody PlanRequest datos,
+            @AuthenticationPrincipal Jwt jwt) {
+        return clinicaService.registrarPlan(id, datos, authService.usuarioActual(jwt));
     }
 }
