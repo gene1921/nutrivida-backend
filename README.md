@@ -82,6 +82,12 @@ Este repositorio contiene la API REST y los servicios backend desarrollados con 
 | Listar / ver citas (el paciente solo las suyas) | `GET /api/v1/citas`, `GET /api/v1/citas/{id}` | **Listo** | ✔ | ✔ | ✔ |
 | Cancelar y reprogramar cita (dueño o ADMIN) | `PATCH /api/v1/citas/{id}/cancelar`, `PATCH /api/v1/citas/{id}/reprogramar` | **Listo** | ✔ | ✔ | ✔ |
 | Cambiar estado de una cita (ADMIN) | `PATCH /api/v1/citas/{id}/estado` | **Listo** | ✔ | ✔ | ✔ |
+| `GET /api/v1/pacientes/{id}/ficha` | El paciente o su nutricionista | `id` del paciente | `200` antecedentes y objetivo (vacíos si aún no tiene ficha) | `401` · `403` otra cuenta · `404` | Ficha del paciente (Mi Agenda) |
+| `PUT /api/v1/pacientes/{id}/ficha` | Su nutricionista | `antecedentes` (hasta 2000), `objetivo` (hasta 300) | `200` ficha creada o actualizada | `400` · `401` · `403` · `404` | Ficha del paciente |
+| `GET /api/v1/pacientes/{id}/mediciones` | El paciente o su nutricionista | `id` del paciente | `200` historial de la más antigua a la más reciente, con IMC, clasificación y variación respecto de la sesión anterior | `401` · `403` · `404` | Ficha del paciente, Mi Progreso |
+| `POST /api/v1/pacientes/{id}/mediciones` | Su nutricionista | `fecha`, `peso` (kg), `talla` (cm), `cintura` (cm, opcional), `notas` | `201` con el IMC calculado por el servidor | `400` fecha futura, valores fuera de rango o IMC no realista · `401` · `403` · `404` | Ficha del paciente |
+| `GET /api/v1/pacientes/{id}/planes` | El paciente o su nutricionista | `id` del paciente | `200` del más reciente al más antiguo; el primero con `vigente: true` | `401` · `403` · `404` | Ficha del paciente, Mi Progreso |
+| `POST /api/v1/pacientes/{id}/planes` | Su nutricionista | `fecha`, `indicaciones` | `201` | `400` fecha futura o indicaciones vacías · `401` · `403` · `404` | Ficha del paciente |
 | Integración con el frontend React (registro e inicio de sesión) | `/api/v1/auth/*` | **Listo** | ✔ | ✔ | ✔ |
 | Integración con el frontend React (catálogo, agendar, mis solicitudes, panel admin) | `/api/v1/servicios`, `/api/v1/categorias`, `/api/v1/nutricionistas`, `/api/v1/citas` | **Listo** | ✔ | ✔ | ✔ |
 | **EFT:** vincular la cuenta del nutricionista con su profesional (ADMIN) | `PATCH /api/v1/nutricionistas/{id}/cuenta` · migración `V3__agenda_nutricionista.sql` | **Listo** | ✔ | ✔ | ✔ |
@@ -121,7 +127,7 @@ flowchart LR
 
 ## 🗃️ Modelo de datos (PostgreSQL)
 
-Las tablas las crea Flyway con `V1__crear_tablas_rol_y_usuario.sql` y `V2__crear_catalogo_y_citas.sql`. Los servicios y nutricionistas iniciales son los mismos que usaba el frontend. Para el EFT, `V3__agenda_nutricionista.sql` vincula cada profesional con su cuenta de usuario (`nutricionista.usuario_id`, único) y `V4__recordatorio_cita.sql` agrega `cita.recordatorio_en`.
+Las tablas las crea Flyway con `V1__crear_tablas_rol_y_usuario.sql` y `V2__crear_catalogo_y_citas.sql`. Los servicios y nutricionistas iniciales son los mismos que usaba el frontend. Para el EFT, `V3__agenda_nutricionista.sql` vincula cada profesional con su cuenta de usuario (`nutricionista.usuario_id`, único) y `V4__recordatorio_cita.sql` agrega `cita.recordatorio_en`. `V5__fichas_mediciones_y_planes.sql` crea los datos clínicos del paciente: `ficha_clinica` (una por paciente), `medicion` (peso, talla, cintura e IMC calculado por el servidor) y `plan_alimenticio` (el vigente es el de fecha más reciente).
 
 ```mermaid
 erDiagram
@@ -131,6 +137,9 @@ erDiagram
     CATEGORIA ||--o{ SERVICIO : "agrupa"
     SERVICIO ||--o{ CITA : "se agenda en"
     NUTRICIONISTA ||--o{ CITA : "atiende"
+    USUARIO ||--o| FICHA_CLINICA : "tiene"
+    USUARIO ||--o{ MEDICION : "registra su progreso en"
+    USUARIO ||--o{ PLAN_ALIMENTICIO : "recibe"
 
     ROL { int id PK
           varchar nombre UK }
@@ -176,7 +185,31 @@ erDiagram
            varchar estado
            timestamp creado_en
            timestamp recordatorio_en }
+    FICHA_CLINICA { int id PK
+                    int paciente_id FK "UK"
+                    text antecedentes
+                    varchar objetivo
+                    int actualizado_por FK
+                    timestamp actualizado_en }
+    MEDICION { int id PK
+               int paciente_id FK
+               int registrado_por FK
+               date fecha
+               numeric peso "kg"
+               numeric talla "cm"
+               numeric cintura "cm, opcional"
+               numeric imc "lo calcula el servidor"
+               varchar notas
+               timestamp creado_en }
+    PLAN_ALIMENTICIO { int id PK
+                       int paciente_id FK
+                       int registrado_por FK
+                       date fecha
+                       text indicaciones
+                       timestamp creado_en }
 ```
+
+**Datos clínicos:** solo los ve el propio paciente y el nutricionista que lo atiende (el que tiene o tuvo una cita con él); solo ese nutricionista los registra. Cualquier otra cuenta, incluido el ADMIN, recibe `403`: son datos de salud y los reportes del panel no los usan. El IMC se calcula en el servidor como peso (kg) / talla (m)², con un decimal, y se clasifica según la OMS (Bajo peso < 18,5 · Normal < 25 · Sobrepeso < 30 · Obesidad ≥ 30).
 
 **Regla de horario ocupado:** un índice único parcial (`cita_horario_ocupado`) impide dos citas activas del mismo nutricionista en la misma fecha y hora; el servicio lo revisa antes y responde `409`. Una cita `Cancelada` o `Rechazada` libera el horario.
 
@@ -382,6 +415,28 @@ Ejecutadas contra PostgreSQL local con usuarios ficticios (un ADMIN, dos cuentas
 | R1 | Cita para mañana: la tarea programada genera el recordatorio | Aparece en `GET /api/v1/citas/recordatorios` | Log "Recordatorios generados para 1 cita(s)"; lo ven el paciente, su nutricionista y el ADMIN ✔ |
 | R2 | Cita en 3 días, cita cancelada y nutricionista de otra agenda | Sin recordatorio / no la ve | Sin recordatorio / no aparece ✔ |
 | R3 | `GET /api/v1/citas/recordatorios` sin token | 401 | 401 ✔ |
+
+### EFT: ficha clínica, mediciones y plan alimenticio
+
+Casos a ejecutar en Swagger con usuarios ficticios: un PACIENTE con una cita en `NUT001`, la cuenta NUTRICIONISTA vinculada a `NUT001`, la de `NUT002`, otro PACIENTE y el ADMIN.
+
+| # | Caso | Resultado esperado | Resultado obtenido |
+| :--- | :--- | :--- | :--- |
+| F1 | Nutricionista de `NUT001` ve la ficha de su paciente sin ficha | 200 con antecedentes y objetivo vacíos | ⏳ |
+| F2 | Nutricionista de `NUT001` guarda la ficha; la vuelve a guardar | 200 / 200 (misma ficha actualizada) | ⏳ |
+| F3 | Nutricionista de `NUT002` ve o guarda la ficha del paciente | 403 / 403 | ⏳ |
+| F4 | El paciente ve su ficha; intenta guardarla | 200 / 403 | ⏳ |
+| F5 | Otro paciente y el ADMIN ven la ficha | 403 / 403 | ⏳ |
+| F6 | Ficha de un paciente inexistente / sin token | 404 / 401 | ⏳ |
+| M1 | Registrar medición 72,5 kg y 165 cm | 201, IMC 26,6, "Sobrepeso" | ⏳ |
+| M2 | Segunda medición 70,0 kg y 165 cm | 201, IMC 25,7, variación de peso −2,5 | ⏳ |
+| M3 | Fecha futura / peso 0 / talla 40 cm con 400 kg | 400 / 400 / 400 | ⏳ |
+| M4 | Nutricionista de `NUT002` registra una medición | 403 | ⏳ |
+| M5 | El paciente lista sus mediciones | 200, de la más antigua a la más reciente | ⏳ |
+| P1 | Registrar un plan con fecha de hoy | 201, `vigente: true` | ⏳ |
+| P2 | Registrar un plan con fecha anterior al vigente | 201, `vigente: false` | ⏳ |
+| P3 | Plan sin indicaciones / con fecha futura | 400 / 400 | ⏳ |
+| P4 | El paciente lista sus planes; otro paciente lo intenta | 200 (el primero vigente) / 403 | ⏳ |
 
 ---
 
