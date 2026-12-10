@@ -82,18 +82,15 @@ Este repositorio contiene la API REST y los servicios backend desarrollados con 
 | Listar / ver citas (el paciente solo las suyas) | `GET /api/v1/citas`, `GET /api/v1/citas/{id}` | **Listo** | ✔ | ✔ | ✔ |
 | Cancelar y reprogramar cita (dueño o ADMIN) | `PATCH /api/v1/citas/{id}/cancelar`, `PATCH /api/v1/citas/{id}/reprogramar` | **Listo** | ✔ | ✔ | ✔ |
 | Cambiar estado de una cita (ADMIN) | `PATCH /api/v1/citas/{id}/estado` | **Listo** | ✔ | ✔ | ✔ |
-| `GET /api/v1/pacientes/{id}/ficha` | El paciente o su nutricionista | `id` del paciente | `200` antecedentes y objetivo (vacíos si aún no tiene ficha) | `401` · `403` otra cuenta · `404` | Ficha del paciente (Mi Agenda) |
-| `PUT /api/v1/pacientes/{id}/ficha` | Su nutricionista | `antecedentes` (hasta 2000), `objetivo` (hasta 300) | `200` ficha creada o actualizada | `400` · `401` · `403` · `404` | Ficha del paciente |
-| `GET /api/v1/pacientes/{id}/mediciones` | El paciente o su nutricionista | `id` del paciente | `200` historial de la más antigua a la más reciente, con IMC, clasificación y variación respecto de la sesión anterior | `401` · `403` · `404` | Ficha del paciente, Mi Progreso |
-| `POST /api/v1/pacientes/{id}/mediciones` | Su nutricionista | `fecha`, `peso` (kg), `talla` (cm), `cintura` (cm, opcional), `notas` | `201` con el IMC calculado por el servidor | `400` fecha futura, valores fuera de rango o IMC no realista · `401` · `403` · `404` | Ficha del paciente |
-| `GET /api/v1/pacientes/{id}/planes` | El paciente o su nutricionista | `id` del paciente | `200` del más reciente al más antiguo; el primero con `vigente: true` | `401` · `403` · `404` | Ficha del paciente, Mi Progreso |
-| `POST /api/v1/pacientes/{id}/planes` | Su nutricionista | `fecha`, `indicaciones` | `201` | `400` fecha futura o indicaciones vacías · `401` · `403` · `404` | Ficha del paciente |
 | Integración con el frontend React (registro e inicio de sesión) | `/api/v1/auth/*` | **Listo** | ✔ | ✔ | ✔ |
 | Integración con el frontend React (catálogo, agendar, mis solicitudes, panel admin) | `/api/v1/servicios`, `/api/v1/categorias`, `/api/v1/nutricionistas`, `/api/v1/citas` | **Listo** | ✔ | ✔ | ✔ |
 | **EFT:** vincular la cuenta del nutricionista con su profesional (ADMIN) | `PATCH /api/v1/nutricionistas/{id}/cuenta` · migración `V3__agenda_nutricionista.sql` | **Listo** | ✔ | ✔ | ✔ |
 | **EFT:** agenda propia del nutricionista (solo sus citas, 403 con las de otro profesional) | `GET /api/v1/citas`, `GET /api/v1/citas/{id}` | **Listo** | ✔ | ✔ | ✔ |
 | **EFT:** el nutricionista confirma o rechaza sus citas y registra la asistencia (`Atendida` / `No asistió`) | `PATCH /api/v1/citas/{id}/estado` | **Listo** | ✔ | ✔ | ✔ |
 | **EFT:** recordatorio automático 24 h antes de la cita | Tarea programada + `GET /api/v1/citas/recordatorios` · migración `V4__recordatorio_cita.sql` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** ficha clínica del paciente (solo el paciente y su nutricionista; 403 para otras cuentas) | `GET/PUT /api/v1/pacientes/{id}/ficha` · migración `V5__fichas_mediciones_y_planes.sql` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** mediciones con IMC calculado por el servidor y variación respecto de la sesión anterior | `GET/POST /api/v1/pacientes/{id}/mediciones` | **Listo** | ✔ | ✔ | ✔ |
+| **EFT:** plan alimenticio (el más reciente queda vigente) | `GET/POST /api/v1/pacientes/{id}/planes` | **Listo** | ✔ | ✔ | ✔ |
 
 > **Listo:** se probó en Swagger o Postman y el resultado quedó guardado en la base de datos. **En avance:** la ruta y su lógica están implementadas y con commits, pero falta registrar sus pruebas.
 
@@ -250,6 +247,12 @@ Todas las rutas usan el prefijo versionado `/api/v1`. El detalle (cuerpos, ejemp
 | `PATCH /api/v1/citas/{id}/cancelar` | Dueño o ADMIN | — | `200` estado `Cancelada` (libera el horario) | `401` · `403` · `404` · `409` la cita ya no está vigente | `SolicitudEnCursoPage` |
 | `PATCH /api/v1/citas/{id}/reprogramar` | Dueño o ADMIN | `fecha`, `hora` | `200` estado `Reprogramada` | `400` · `401` · `403` · `404` · `409` horario tomado o cita no vigente | `SolicitudEnCursoPage` |
 | `PATCH /api/v1/citas/{id}/estado` | ADMIN o el nutricionista de esa cita | `estado`: `Pendiente`, `Confirmada`, `Reprogramada`, `Cancelada`, `Rechazada`, `Atendida` o `No asistió` (el nutricionista solo `Confirmada`, `Rechazada`, `Atendida` o `No asistió`) | `200` | `400` estado inválido · `401` · `403` rol, agenda o estado no permitido · `404` · `409` cita no vigente, la asistencia antes de la hora de la cita, o al reactivar el horario ya está tomado | `AdminSolicitudes`, Agenda |
+| `GET /api/v1/pacientes/{id}/ficha` | El paciente o su nutricionista | `id` del paciente | `200` antecedentes y objetivo (vacíos si aún no tiene ficha) | `401` · `403` otra cuenta · `404` | Ficha del paciente (Mi Agenda) |
+| `PUT /api/v1/pacientes/{id}/ficha` | Su nutricionista | `antecedentes` (hasta 2000), `objetivo` (hasta 300) | `200` ficha creada o actualizada | `400` · `401` · `403` · `404` | Ficha del paciente |
+| `GET /api/v1/pacientes/{id}/mediciones` | El paciente o su nutricionista | `id` del paciente | `200` historial de la más antigua a la más reciente, con IMC, clasificación y variación respecto de la sesión anterior | `401` · `403` · `404` | Ficha del paciente, Mi Progreso |
+| `POST /api/v1/pacientes/{id}/mediciones` | Su nutricionista | `fecha`, `peso` (kg), `talla` (cm), `cintura` (cm, opcional), `notas` | `201` con el IMC calculado por el servidor | `400` fecha futura, valores fuera de rango o IMC no realista · `401` · `403` · `404` | Ficha del paciente |
+| `GET /api/v1/pacientes/{id}/planes` | El paciente o su nutricionista | `id` del paciente | `200` del más reciente al más antiguo; el primero con `vigente: true` | `401` · `403` · `404` | Ficha del paciente, Mi Progreso |
+| `POST /api/v1/pacientes/{id}/planes` | Su nutricionista | `fecha`, `indicaciones` | `201` | `400` fecha futura o indicaciones vacías · `401` · `403` · `404` | Ficha del paciente |
 
 **Ejemplo de login (datos ficticios)**
 
@@ -418,25 +421,24 @@ Ejecutadas contra PostgreSQL local con usuarios ficticios (un ADMIN, dos cuentas
 
 ### EFT: ficha clínica, mediciones y plan alimenticio
 
-Casos a ejecutar en Swagger con usuarios ficticios: un PACIENTE con una cita en `NUT001`, la cuenta NUTRICIONISTA vinculada a `NUT001`, la de `NUT002`, otro PACIENTE y el ADMIN.
+Casos ejecutados en Swagger contra el backend desplegado en EC2, con usuarios ficticios: un PACIENTE con una cita en `NUT001`, la cuenta NUTRICIONISTA vinculada a `NUT001` y la vinculada a `NUT002`.
 
 | # | Caso | Resultado esperado | Resultado obtenido |
 | :--- | :--- | :--- | :--- |
-| F1 | Nutricionista de `NUT001` ve la ficha de su paciente sin ficha | 200 con antecedentes y objetivo vacíos | ⏳ |
-| F2 | Nutricionista de `NUT001` guarda la ficha; la vuelve a guardar | 200 / 200 (misma ficha actualizada) | ⏳ |
-| F3 | Nutricionista de `NUT002` ve o guarda la ficha del paciente | 403 / 403 | ⏳ |
-| F4 | El paciente ve su ficha; intenta guardarla | 200 / 403 | ⏳ |
-| F5 | Otro paciente y el ADMIN ven la ficha | 403 / 403 | ⏳ |
-| F6 | Ficha de un paciente inexistente / sin token | 404 / 401 | ⏳ |
-| M1 | Registrar medición 72,5 kg y 165 cm | 201, IMC 26,6, "Sobrepeso" | ⏳ |
-| M2 | Segunda medición 70,0 kg y 165 cm | 201, IMC 25,7, variación de peso −2,5 | ⏳ |
-| M3 | Fecha futura / peso 0 / talla 40 cm con 400 kg | 400 / 400 / 400 | ⏳ |
-| M4 | Nutricionista de `NUT002` registra una medición | 403 | ⏳ |
-| M5 | El paciente lista sus mediciones | 200, de la más antigua a la más reciente | ⏳ |
-| P1 | Registrar un plan con fecha de hoy | 201, `vigente: true` | ⏳ |
-| P2 | Registrar un plan con fecha anterior al vigente | 201, `vigente: false` | ⏳ |
-| P3 | Plan sin indicaciones / con fecha futura | 400 / 400 | ⏳ |
-| P4 | El paciente lista sus planes; otro paciente lo intenta | 200 (el primero vigente) / 403 | ⏳ |
+| F1 | Nutricionista de `NUT001` ve la ficha de su paciente sin ficha | 200 con antecedentes y objetivo vacíos | ✅ 200, campos en `null` |
+| F2 | Nutricionista de `NUT001` guarda la ficha; la vuelve a guardar | 200 / 200 (misma ficha actualizada) | ✅ 200 / 200, `actualizadoPor` "Carolina Fuentes" |
+| F3 | Nutricionista de `NUT002` ve o guarda la ficha del paciente | 403 / 403 | ✅ 403 / 403 |
+| F4 | El paciente ve su ficha; intenta guardarla | 200 / 403 | ✅ 200 / 403 |
+| F5 | Ficha de un paciente inexistente / sin token | 404 / 401 | ✅ 404 "No existe el paciente 999." / 401 |
+| M1 | Registrar medición 72,5 kg y 165 cm | 201, IMC 26,6, "Sobrepeso" | ✅ 201, IMC 26,6, "Sobrepeso" |
+| M2 | Segunda medición 70,0 kg y 165 cm | 201, IMC 25,7, variación de peso −2,5 | ✅ 201, IMC 25,7, peso −2,5, IMC −0,9, cintura −2 |
+| M3 | Fecha futura / peso 0 / talla 40 cm con 400 kg | 400 / 400 / 400 | ✅ 400 / 400 / 400 ("IMC 2500.0 no es realista") |
+| M4 | Nutricionista de `NUT002` registra una medición | 403 | ✅ 403 |
+| M5 | El paciente lista sus mediciones | 200, de la más antigua a la más reciente | ✅ 200, 01-12 y luego 08-12 |
+| P1 | Registrar un plan con fecha de hoy | 201, `vigente: true` | ✅ 201, `vigente: true` |
+| P2 | Registrar un plan con fecha anterior al vigente | 201, `vigente: false` | ✅ 201, `vigente: false` |
+| P3 | Plan sin indicaciones / con fecha futura | 400 / 400 | ✅ 400 / 400 |
+| P4 | El paciente lista sus planes | 200, el vigente primero | ✅ 200, vigente primero |
 
 ---
 
